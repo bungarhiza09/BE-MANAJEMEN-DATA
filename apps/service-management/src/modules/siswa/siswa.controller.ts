@@ -15,6 +15,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
 import { SiswaRequestDto } from '../../dto/siswa-request.dto';
 import { SiswaService } from './siswa.service';
+import { memoryStorage } from 'multer';
 
 @Controller('siswa')
 export class SiswaController {
@@ -46,17 +47,31 @@ export class SiswaController {
 
   @Get('export')
   async exportExcel(@Res() res: Response) {
-    const exportResult = await this.siswaService.exportCsv();
-    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', 'attachment; filename="data-siswa.csv"');
-    return res.status(200).send(exportResult);
+    const exportResult =
+      await this.siswaService.exportExcel();
+
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="data-siswa.xlsx"',
+    );
+
+    return res.send(exportResult);
   }
 
   @Post('import')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),
+    }),
+  )
   importExcel(@UploadedFile() file: Express.Multer.File) {
     return this.siswaService.importExcel(file);
-  } 
+  }
 
   @Get(':id')
   getById(@Param('id') id: string) {

@@ -96,32 +96,34 @@ export class SiswaService {
     return 'siswa.id';
   }
 
-  private buildCsv(rows: SiswaEntity[]): string {
-    const header = [
-      'NISN',
-      'Nama',
-      'Kelas',
-      'Jurusan',
-      'Status',
-    ];
+  
+  private buildExcel(rows: SiswaEntity[]): Buffer {
+    const data = rows.map((row) => ({
+      'Nama Lengkap': row.namaLengkap,
+      NISN: row.nisn,
+      NIS: row.nis,
+      Kelas: row.kelas,
+      Jurusan: row.jurusan,
+      Status: row.status,
+      'Tanggal Lahir': row.tanggalLahir,
+      Alamat: row.alamat,
+      'No WA Ortu': row.noWaOrtu,
+    }));
 
-    const lines = rows.map((row) => [
-      row.nisn,
-      row.namaLengkap,
-      row.kelas,
-      row.jurusan,
-      row.status,
-    ]);
+    const worksheet = XLSX.utils.json_to_sheet(data);
 
-    return [header, ...lines]
-      .map((row) =>
-        row
-          .map((value) =>
-            `"${String(value ?? '').replaceAll('"', '""')}"`
-          )
-          .join(','),
-      )
-      .join('\n');
+    const workbook = XLSX.utils.book_new();
+
+    XLSX.utils.book_append_sheet(
+      workbook,
+      worksheet,
+      'Data Siswa',
+    );
+
+    return XLSX.write(workbook, {
+      type: 'buffer',
+      bookType: 'xlsx',
+    });
   }
 
   async getAll(
@@ -256,12 +258,14 @@ export class SiswaService {
     try {
       if (isCsv) {
         // Parse CSV
-        const workbook = XLSX.read(file.buffer, { type: 'buffer', raw: false });
+        const buffer = file.buffer?.length ? file.buffer : require('fs').readFileSync(file.path);
+        const workbook = XLSX.read(buffer, { type: 'buffer', raw: false });
         const sheet = workbook.Sheets[workbook.SheetNames[0]];
         rows = XLSX.utils.sheet_to_json(sheet, { defval: '' });
       } else {
         // Parse Excel — coba xlsx dulu, fallback ke xls
-        const workbook = XLSX.read(file.buffer, {
+        const buffer = file.buffer?.length ? file.buffer : require('fs').readFileSync(file.path);
+        const workbook = XLSX.read(buffer, {
           type: 'buffer',
           cellDates: true,
           raw: false,
@@ -269,7 +273,8 @@ export class SiswaService {
         const sheet = workbook.Sheets[workbook.SheetNames[0]];
         rows = XLSX.utils.sheet_to_json(sheet, { defval: '' });
       }
-    } catch {
+    } catch (error) {
+      console.error('IMPORT ERROR', error);
       throw new BadRequestException(
         'File tidak dapat dibaca. Pastikan format file adalah .xlsx atau .csv yang valid',
       );
@@ -287,7 +292,7 @@ export class SiswaService {
       const row = rows[i];
       const rowNum = i + 2;
 
-      const namaLengkap  = String(row['Nama'] ?? row['namaLengkap'] ?? '').trim();
+      const namaLengkap  = String(row['Nama Lengkap'] ?? row['namaLengkap'] ?? '').trim();
       const nisn         = String(row['NISN'] ?? row['nisn'] ?? '').trim();
       const nis          = String(row['NIS'] ?? row['nis'] ?? '').trim();
       const kelas        = String(row['Kelas'] ?? row['kelas'] ?? '').trim();
@@ -354,7 +359,7 @@ export class SiswaService {
       tanggalLahir: dto.tanggalLahir?.trim() ?? '',
       alamat: dto.alamat?.trim() ?? '',
       noWaOrtu: dto.noWaOrtu?.trim() ?? '',
-      status: dto.status?.trim() ?? '',
+      status: dto.status?.trim() || 'aktif',
       raporFile: dto.raporFile ?? null,
       sklFile: dto.sklFile ?? null,
       ijazahFile: dto.ijazahFile ?? null,
@@ -492,6 +497,11 @@ export class SiswaService {
 
     await this.siswaRepository.remove(siswa);
 
+    await this.rabbitmqService.publishEvent(
+      'siswa.deleted',
+      { siswaId: siswa.id.toString(), nisn: siswa.nisn },
+    );
+
     for (const filePath of filesToDelete) {
       const absolutePath = join(
         process.cwd(),
@@ -551,13 +561,13 @@ export class SiswaService {
     };
   }
 
-  async exportCsv(): Promise<string> {
+  async exportExcel(): Promise<Buffer> {
     const data = await this.siswaRepository
       .createQueryBuilder('siswa')
       .orderBy('siswa.id', 'DESC')
       .getMany();
 
-    return this.buildCsv(data);
+    return this.buildExcel(data);
   }
 
   async getDownloadFile(
